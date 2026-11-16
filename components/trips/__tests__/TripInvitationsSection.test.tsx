@@ -81,6 +81,14 @@ function fakeTimestamp(date: Date) {
   return { toDate: () => date } as unknown as TripInvitation["expiresAt"];
 }
 
+// Time-relative, never a fixed calendar date: a fixture meant to be
+// "pending and not expired" must stay that way no matter when this
+// suite runs, rather than silently expiring once the real clock passes
+// a hardcoded date (as the old 2026-11-11 default once did).
+function futureDate(daysFromNow: number): Date {
+  return new Date(Date.now() + daysFromNow * 24 * 60 * 60 * 1000);
+}
+
 function makeInvitation(overrides: Partial<TripInvitation> = {}): TripInvitation {
   return {
     id: "trip-1_invitee-1",
@@ -90,7 +98,7 @@ function makeInvitation(overrides: Partial<TripInvitation> = {}): TripInvitation
     inviteeUid: "invitee-1",
     status: "pending",
     createdAt: fakeTimestamp(new Date("2026-10-20T12:00:00Z")),
-    expiresAt: fakeTimestamp(new Date("2026-11-11T12:49:46.264Z")),
+    expiresAt: fakeTimestamp(futureDate(30)),
     respondedAt: null,
     ...overrides,
   };
@@ -190,13 +198,21 @@ describe("TripInvitationsSection - per-status presentation", () => {
   }
 
   it("renders a pending row with its expiry date", async () => {
+    // Time-relative fixture (never a fixed calendar date - see
+    // futureDate's own comment): the expected formatted date is derived
+    // from this SAME Date object, exactly as formatInvitationDate would
+    // render it, so this test stays correct no matter when it runs.
+    const expiry = futureDate(14);
     const tree = await renderReady(
-      makeInvitation({ status: "pending", expiresAt: fakeTimestamp(new Date("2026-11-11T12:49:46Z")) })
+      makeInvitation({ status: "pending", expiresAt: fakeTimestamp(expiry) })
     );
     const text = collectText(tree.toJSON() as JsonNode);
     expect(text).toContain("invitee@example.com");
     expect(text).toContain("Pending");
-    expect(text).toContain("Nov 11");
+    expect(text).toContain("Expires");
+    expect(text).toContain(
+      expiry.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+    );
   });
 
   it("renders an accepted row using respondedAt", async () => {
