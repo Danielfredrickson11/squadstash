@@ -6,6 +6,7 @@ import {
   doc,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   where,
@@ -53,6 +54,86 @@ export async function upsertPublicProfile(
     },
     { merge: true }
   );
+}
+
+// Checkpoint 7.1 completion: the SAFE counterpart to upsertPublicProfile
+// for a caller that only has a GUESSED fallback name (AuthContext's
+// generic self-heal), never a user-provided one. login.tsx/register.tsx
+// keep calling upsertPublicProfile directly and unconditionally - their
+// name is authoritative and must always win. This function must never
+// win against that: inside one transaction, it reads the current
+// document and only writes the fallback when no real displayName is
+// present yet, closing the race where a generic self-heal write could
+// otherwise land AFTER (and silently clobber) the authoritative write
+// from the SAME registration - a Firestore transaction (not a plain
+// read-then-write) is required because a plain read-then-write still
+// leaves a gap where a concurrent authoritative write could land between
+// this function's own read and its write.
+export async function ensurePublicProfileHasDisplayName(
+  uid: string,
+  fallback: { displayName: string; photoURL: string }
+): Promise<void> {
+  const ref = doc(db, "publicUsers", uid);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    const existingName = snap.exists() ? (snap.data() as DocumentData).displayName : undefined;
+    const hasRealName = typeof existingName === "string" && existingName.trim().length > 0;
+    if (hasRealName) return;
+
+    tx.set(
+      ref,
+      {
+        uid,
+        displayName: fallback.displayName,
+        photoURL: fallback.photoURL,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  });
+}
+
+// Milestone 7 Batch A completion: the PRIVATE-profile counterpart to
+// ensurePublicProfileHasDisplayName. Registration writes users/{uid}
+// (private) and publicUsers/{uid} (public) as two separate calls
+// (register.tsx) - a crash/network loss between them previously left
+// the private doc permanently missing, since AuthContext's self-heal
+// only ever repaired the public one. A later login now repairs the
+// private doc too, with the same two invariants: never overwrite an
+// established real displayName, and never touch an existing doc at all
+// once it has one (so createdAt/email from the original, interrupted
+// write are preserved exactly - this only ever fills in what a crash
+// left missing).
+export async function ensurePrivateProfileExists(
+  uid: string,
+  fallback: { displayName: string; email: string; photoURL: string }
+): Promise<void> {
+  const ref = doc(db, "users", uid);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+
+    if (!snap.exists()) {
+      tx.set(ref, {
+        uid,
+        displayName: fallback.displayName,
+        email: fallback.email,
+        photoURL: fallback.photoURL,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    const existingName = (snap.data() as DocumentData).displayName;
+    const hasRealName = typeof existingName === "string" && existingName.trim().length > 0;
+    if (hasRealName) return;
+
+    tx.set(
+      ref,
+      { displayName: fallback.displayName, updatedAt: serverTimestamp() },
+      { merge: true }
+    );
+  });
 }
 
 export function subscribeToPublicUsersByIds(

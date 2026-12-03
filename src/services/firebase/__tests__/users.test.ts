@@ -10,11 +10,14 @@
 // regardless of their own textual position.
 import {
   chunkUids,
+  ensurePrivateProfileExists,
+  ensurePublicProfileHasDisplayName,
   subscribeToPublicUsersByIdsChunked,
 } from "../users";
 import {
   collection as mockCollection,
   onSnapshot as mockOnSnapshot,
+  runTransaction as mockRunTransaction,
   where as mockWhere,
 } from "firebase/firestore";
 import type { PublicProfile } from "../../../types/domain";
@@ -24,6 +27,7 @@ jest.mock("firebase/firestore", () => ({
   doc: jest.fn((..._args: unknown[]) => ({__type: "docRef"})),
   onSnapshot: jest.fn(),
   query: jest.fn((...args: unknown[]) => ({__type: "query", args})),
+  runTransaction: jest.fn(),
   serverTimestamp: jest.fn(() => ({__type: "serverTimestamp"})),
   setDoc: jest.fn(),
   where: jest.fn((...args: unknown[]) => ({__type: "where", args})),
@@ -217,5 +221,163 @@ describe("subscribeToPublicUsersByIdsChunked", () => {
     errorCb?.(new Error("boom"));
     expect(consoleErrorSpy).toHaveBeenCalled();
     consoleErrorSpy.mockRestore();
+  });
+});
+
+describe("ensurePublicProfileHasDisplayName", () => {
+  const mockRunTransactionFn = mockRunTransaction as unknown as jest.Mock;
+
+  function fakeTx(existingData: Record<string, unknown> | undefined) {
+    return {
+      get: jest.fn().mockResolvedValue({
+        exists: () => existingData !== undefined,
+        data: () => existingData,
+      }),
+      set: jest.fn(),
+    };
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("writes the fallback when no document exists yet", async () => {
+    const tx = fakeTx(undefined);
+    mockRunTransactionFn.mockImplementation(async (_db, callback) => callback(tx));
+
+    await ensurePublicProfileHasDisplayName("u1", {
+      displayName: "ada",
+      photoURL: "",
+    });
+
+    expect(tx.set).toHaveBeenCalledTimes(1);
+    const [, data] = tx.set.mock.calls[0];
+    expect(data.displayName).toBe("ada");
+    expect(data.uid).toBe("u1");
+  });
+
+  it("writes the fallback when the document exists but has no real name", async () => {
+    const tx = fakeTx({ uid: "u1", displayName: "" });
+    mockRunTransactionFn.mockImplementation(async (_db, callback) => callback(tx));
+
+    await ensurePublicProfileHasDisplayName("u1", {
+      displayName: "ada",
+      photoURL: "",
+    });
+
+    expect(tx.set).toHaveBeenCalledTimes(1);
+  });
+
+  it("never overwrites an already-present real display name", async () => {
+    const tx = fakeTx({ uid: "u1", displayName: "Ada Lovelace" });
+    mockRunTransactionFn.mockImplementation(async (_db, callback) => callback(tx));
+
+    await ensurePublicProfileHasDisplayName("u1", {
+      displayName: "ada",
+      photoURL: "",
+    });
+
+    expect(tx.set).not.toHaveBeenCalled();
+  });
+
+  it("reads and decides inside the SAME transaction (race-safety: no separate read-then-write)", async () => {
+    // The whole point of using runTransaction instead of a plain
+    // getDoc()-then-setDoc() is that the decision and the write are
+    // atomic against a concurrent write - this test just confirms the
+    // read happens via the transaction handle, not a standalone call.
+    const tx = fakeTx(undefined);
+    mockRunTransactionFn.mockImplementation(async (_db, callback) => callback(tx));
+
+    await ensurePublicProfileHasDisplayName("u1", {
+      displayName: "ada",
+      photoURL: "",
+    });
+
+    expect(tx.get).toHaveBeenCalledTimes(1);
+    expect(mockRunTransactionFn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ensurePrivateProfileExists", () => {
+  const mockRunTransactionFn = mockRunTransaction as unknown as jest.Mock;
+
+  function fakeTx(existingData: Record<string, unknown> | undefined) {
+    return {
+      get: jest.fn().mockResolvedValue({
+        exists: () => existingData !== undefined,
+        data: () => existingData,
+      }),
+      set: jest.fn(),
+    };
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("creates the full doc (including email and createdAt) when none exists yet - recovers an interrupted registration", async () => {
+    const tx = fakeTx(undefined);
+    mockRunTransactionFn.mockImplementation(async (_db, callback) => callback(tx));
+
+    await ensurePrivateProfileExists("u1", {
+      displayName: "ada",
+      email: "ada@example.com",
+      photoURL: "",
+    });
+
+    expect(tx.set).toHaveBeenCalledTimes(1);
+    const [, data, options] = tx.set.mock.calls[0];
+    expect(data.uid).toBe("u1");
+    expect(data.displayName).toBe("ada");
+    expect(data.email).toBe("ada@example.com");
+    expect(data.createdAt).toEqual({ __type: "serverTimestamp" });
+    // A brand-new doc is a plain set, never a merge - there is nothing
+    // pre-existing it could need to preserve.
+    expect(options).toBeUndefined();
+  });
+
+  it("merges in only the fallback name when the doc exists but has no real name - never touches email/createdAt", async () => {
+    const tx = fakeTx({ uid: "u1", email: "original@example.com", displayName: "" });
+    mockRunTransactionFn.mockImplementation(async (_db, callback) => callback(tx));
+
+    await ensurePrivateProfileExists("u1", {
+      displayName: "ada",
+      email: "ada@example.com",
+      photoURL: "",
+    });
+
+    expect(tx.set).toHaveBeenCalledTimes(1);
+    const [, data, options] = tx.set.mock.calls[0];
+    expect(data.displayName).toBe("ada");
+    expect(data.email).toBeUndefined();
+    expect(data.createdAt).toBeUndefined();
+    expect(options).toEqual({ merge: true });
+  });
+
+  it("never overwrites an already-present real display name, or anything else, once the doc has one", async () => {
+    const tx = fakeTx({ uid: "u1", email: "original@example.com", displayName: "Ada Lovelace" });
+    mockRunTransactionFn.mockImplementation(async (_db, callback) => callback(tx));
+
+    await ensurePrivateProfileExists("u1", {
+      displayName: "ada",
+      email: "ada@example.com",
+      photoURL: "",
+    });
+
+    expect(tx.set).not.toHaveBeenCalled();
+  });
+
+  it("reads and decides inside the SAME transaction (race-safety: no separate read-then-write)", async () => {
+    const tx = fakeTx(undefined);
+    mockRunTransactionFn.mockImplementation(async (_db, callback) => callback(tx));
+
+    await ensurePrivateProfileExists("u1", {
+      displayName: "ada",
+      email: "ada@example.com",
+      photoURL: "",
+    });
+
+    expect(tx.get).toHaveBeenCalledTimes(1);
+    expect(mockRunTransactionFn).toHaveBeenCalledTimes(1);
   });
 });

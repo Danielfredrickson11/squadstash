@@ -24,11 +24,29 @@ type RootLike = {
   };
 };
 
+// react-native-paper's TextInput schedules a plain setTimeout (label
+// placeholder swap, TextInput.tsx ~line 341) that is only ever cleared
+// by its own effect cleanup - which React only runs on unmount. Never
+// unmounting left that timer pending past test-file completion, firing
+// after Jest tears the environment down and crashing with "trying to
+// import a file after the Jest environment has been torn down".
+// Tracking every created tree here and unmounting each in afterEach
+// lets that cleanup run for real.
+const renderedTrees: ReturnType<typeof create>[] = [];
+
+afterEach(() => {
+  act(() => {
+    renderedTrees.forEach((tree) => tree.unmount());
+  });
+  renderedTrees.length = 0;
+});
+
 function renderDialog(props: React.ComponentProps<typeof RecordSettlementDialog>) {
   let tree!: ReturnType<typeof create>;
   act(() => {
     tree = create(<RecordSettlementDialog {...props} />);
   });
+  renderedTrees.push(tree);
   return tree;
 }
 

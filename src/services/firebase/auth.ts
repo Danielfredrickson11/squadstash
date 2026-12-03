@@ -5,6 +5,9 @@ import {
   createUserWithEmailAndPassword,
   getAuth,
   onAuthStateChanged,
+  reload,
+  sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
   updateProfile,
@@ -47,4 +50,20 @@ export function subscribeToAuthState(
 
 export function signOutUser(): Promise<void> {
   return signOut(auth);
+}
+
+export function requestPasswordReset(email: string): Promise<void> {
+  return sendPasswordResetEmail(auth, email);
+}
+
+export function sendVerificationEmail(user: User): Promise<void> {
+  return sendEmailVerification(user);
+}
+
+// Refreshes `user`'s cached Auth state (including emailVerified) in
+// place - callers re-read user.emailVerified afterward rather than
+// expecting a return value here, matching the underlying SDK's own
+// reload() contract.
+export function reloadCurrentUser(user: User): Promise<void> {
+  return reload(user);
 }

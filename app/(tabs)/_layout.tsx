@@ -5,6 +5,7 @@ import { ActivityIndicator, Platform, View } from "react-native";
 import { useTheme } from "react-native-paper";
 
 import { BottomNav } from "../../components/navigation/BottomNav";
+import { EmailVerificationBanner } from "../../components/account/EmailVerificationBanner";
 import { useAuth } from "../../src/contexts/AuthContext";
 
 function TabBarIcon(props: {
@@ -50,7 +51,9 @@ export default function TabLayout() {
   }
 
   return (
-    <Tabs
+    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+      <EmailVerificationBanner />
+      <Tabs
       // Checkpoint 3F.2: fully custom dark floating bar with a center
       // create action, replacing the default tabBarStyle-only rendering
       // below (that styling is now unused for the bar chrome itself but
@@ -208,6 +211,7 @@ export default function TabLayout() {
           tabBarIcon: ({ color }) => <TabBarIcon name="user" color={color} />,
         }}
       />
-    </Tabs>
+      </Tabs>
+    </View>
   );
 }

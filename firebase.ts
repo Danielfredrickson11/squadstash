@@ -1,19 +1,16 @@
 // firebase.ts
-import { initializeApp } from "firebase/app";
+import { getApp, getApps, initializeApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
 import { getFunctions } from "firebase/functions";
+import { firebaseConfig } from "./firebaseConfig";
 
-const firebaseConfig = {
-  apiKey: "AIzaSyCP9h5yk-4HYBfQJJ4aOlxfO_Xb-xTraaw",
-  authDomain: "squadstash-6d0f1.firebaseapp.com",
-  projectId: "squadstash-6d0f1",
-  storageBucket: "squadstash-6d0f1.firebasestorage.app",
-  messagingSenderId: "1048007868667",
-  appId: "1:1048007868667:web:a63772f6322465302c305e",
-};
-
-const app = initializeApp(firebaseConfig);
+// getApps().length guard: a Fast Refresh reload of THIS file (as
+// opposed to a full reload) would otherwise re-run initializeApp()
+// against an app name that already exists and throw - reusing the
+// existing app on a re-eval is a no-op in the normal case and the fix
+// for that case.
+const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
 export const auth = getAuth(app);
 export const db = getFirestore(app);

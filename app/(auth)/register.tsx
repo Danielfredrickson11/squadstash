@@ -1,24 +1,31 @@
-import { router } from "expo-router";
-import React, { useMemo, useState } from "react";
-import { View } from "react-native";
-import { Button, Card, HelperText, TextInput } from "react-native-paper";
+import { Link, router } from "expo-router";
+import React, { useMemo, useRef, useState } from "react";
+import { Pressable, View } from "react-native";
+import { Button, Card, HelperText, Text, TextInput } from "react-native-paper";
+import { getAuthErrorMessage } from "../../src/domain/authErrorMessages";
+import {
+  isValidEmail,
+  isValidPassword,
+  normalizeEmail,
+  passwordsMatch,
+} from "../../src/domain/authValidation";
 import { signUp, updateAuthProfile } from "../../src/services/firebase/auth";
 import { upsertPublicProfile, upsertUserProfile } from "../../src/services/firebase/users";
-
-function isValidEmail(email: string) {
-  const e = email.trim().toLowerCase();
-  return e.includes("@") && e.includes(".") && e.length >= 6;
-}
 
 export default function Register() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordVisible, setPasswordVisible] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Checkpoint 7.1 hardening: see login.tsx's identical submittingRef
+  // for why a ref, not state, is required here.
+  const submittingRef = useRef(false);
 
-  const cleanEmail = useMemo(() => email.trim().toLowerCase(), [email]);
+  const cleanEmail = useMemo(() => normalizeEmail(email), [email]);
   const displayName = useMemo(() => name.trim(), [name]);
 
   const canSubmit = useMemo(() => {
@@ -26,12 +33,14 @@ export default function Register() {
       !submitting &&
       displayName.length >= 1 &&
       isValidEmail(cleanEmail) &&
-      password.length >= 6
+      isValidPassword(password) &&
+      passwordsMatch(password, confirmPassword)
     );
-  }, [submitting, displayName, cleanEmail, password]);
+  }, [submitting, displayName, cleanEmail, password, confirmPassword]);
 
   const onRegister = async () => {
-    if (!canSubmit) return;
+    if (!canSubmit || submittingRef.current) return;
+    submittingRef.current = true;
 
     setError(null);
     setSubmitting(true);
@@ -63,13 +72,10 @@ export default function Register() {
       });
 
       router.replace("/(tabs)/home");
-    } catch (e: any) {
-      const msg = String(e?.message ?? "Registration failed");
-      if (msg.includes("email-already-in-use")) setError("That email is already in use.");
-      else if (msg.includes("weak-password")) setError("Password should be at least 6 characters.");
-      else if (msg.includes("invalid-email")) setError("Please enter a valid email address.");
-      else setError(msg);
+    } catch (e: unknown) {
+      setError(getAuthErrorMessage(e, "register"));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -81,16 +87,15 @@ export default function Register() {
         <Card.Content>
           <TextInput
             label="Name"
+            accessibilityLabel="Name"
             value={name}
             onChangeText={setName}
             style={{ marginBottom: 8 }}
           />
-          <HelperText type="info" visible={displayName.length > 0 && displayName.length < 1}>
-            Please enter your name.
-          </HelperText>
 
           <TextInput
             label="Email"
+            accessibilityLabel="Email"
             autoCapitalize="none"
             keyboardType="email-address"
             value={email}
@@ -103,22 +108,59 @@ export default function Register() {
 
           <TextInput
             label="Password"
-            secureTextEntry
+            accessibilityLabel="Password"
+            secureTextEntry={!passwordVisible}
             value={password}
             onChangeText={setPassword}
-            style={{ marginBottom: 8 }}
+            style={{ marginBottom: 4 }}
           />
-          <HelperText type="error" visible={password.length > 0 && password.length < 6}>
+          <HelperText type="error" visible={password.length > 0 && !isValidPassword(password)}>
             Password must be at least 6 characters.
+          </HelperText>
+
+          <TextInput
+            label="Confirm password"
+            accessibilityLabel="Confirm password"
+            secureTextEntry={!passwordVisible}
+            value={confirmPassword}
+            onChangeText={setConfirmPassword}
+            style={{ marginBottom: 4 }}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={passwordVisible ? "Hide password" : "Show password"}
+            onPress={() => setPasswordVisible((v) => !v)}
+            style={{ alignSelf: "flex-end", marginBottom: 8 }}
+          >
+            <Text style={{ fontSize: 12, fontWeight: "700" }}>
+              {passwordVisible ? "Hide" : "Show"} password
+            </Text>
+          </Pressable>
+          <HelperText
+            type="error"
+            visible={confirmPassword.length > 0 && !passwordsMatch(password, confirmPassword)}
+          >
+            Passwords do not match.
           </HelperText>
 
           <HelperText type="error" visible={!!error}>
             {error ?? ""}
           </HelperText>
 
-          <Button mode="contained" onPress={onRegister} loading={submitting} disabled={!canSubmit}>
+          <Button
+            mode="contained"
+            accessibilityLabel="Sign Up"
+            onPress={onRegister}
+            loading={submitting}
+            disabled={!canSubmit}
+          >
             Sign Up
           </Button>
+
+          <View style={{ height: 12 }} />
+          <Link href="/(auth)/login">
+            <Text>Already have an account? Log in</Text>
+          </Link>
         </Card.Content>
       </Card>
     </View>

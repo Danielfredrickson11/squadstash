@@ -100,6 +100,25 @@ function makeTerms(overrides: Partial<TripTerms> = {}): TripTerms {
   };
 }
 
+// react-native-paper's TextInput schedules a plain setTimeout (label
+// placeholder swap, TextInput.tsx ~line 341) that is only ever cleared
+// by its own effect cleanup - which React only runs on unmount. A tree
+// left mounted past its test left that timer pending until the test
+// FILE finished, firing after Jest tears the environment down and
+// crashing with "trying to import a file after the Jest environment
+// has been torn down". Tracking every created tree here and unmounting
+// each in afterEach lets that cleanup run for real. (The one test below
+// that explicitly unmounts mid-test is not tracked here, to avoid
+// double-unmounting the same tree.)
+const renderedTrees: ReturnType<typeof create>[] = [];
+
+afterEach(() => {
+  act(() => {
+    renderedTrees.forEach((tree) => tree.unmount());
+  });
+  renderedTrees.length = 0;
+});
+
 async function renderOpenDialog(
   props: Partial<React.ComponentProps<typeof InviteTripMemberDialog>> = {}
 ) {
@@ -113,6 +132,7 @@ async function renderOpenDialog(
   await act(async () => {
     tree = create(<InviteTripMemberDialog {...defaults} {...props} />);
   });
+  renderedTrees.push(tree);
   return tree;
 }
 
@@ -431,6 +451,7 @@ describe("InviteTripMemberDialog - Terms-gate async safety (review fix)", () => 
     await act(async () => {
       tree = create(<InviteTripMemberDialog {...defaultProps} />);
     });
+    renderedTrees.push(tree);
 
     // Close before request A ever resolves.
     await act(async () => {
