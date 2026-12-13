@@ -115,6 +115,18 @@ describe("Profile screen", () => {
     expect(mockPush).toHaveBeenCalledWith("/(tabs)/profile/edit");
   });
 
+  it("Settings navigates to the settings route (Checkpoint 7.8)", async () => {
+    mockedUseAuth.mockReturnValue(baseAuth({ profileStatus: "ready" }));
+    let tree!: ReturnType<typeof create>;
+    await act(async () => {
+      tree = create(<Profile />);
+    });
+    act(() => {
+      (findByLabel(tree, "Settings").props.onPress as () => void)();
+    });
+    expect(mockPush).toHaveBeenCalledWith("/(tabs)/profile/settings");
+  });
+
   it("Log Out signs out and navigates to Login", async () => {
     const logout = jest.fn().mockResolvedValue(undefined);
     mockedUseAuth.mockReturnValue(baseAuth({ logout }));

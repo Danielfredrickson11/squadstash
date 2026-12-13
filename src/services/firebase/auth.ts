@@ -3,13 +3,16 @@
 // so screens keep their existing try/catch behavior unchanged.
 import {
   createUserWithEmailAndPassword,
+  EmailAuthProvider,
   getAuth,
   onAuthStateChanged,
+  reauthenticateWithCredential,
   reload,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
+  updatePassword,
   updateProfile,
 } from "firebase/auth";
 import type { Unsubscribe, User, UserCredential } from "firebase/auth";
@@ -66,4 +69,26 @@ export function sendVerificationEmail(user: User): Promise<void> {
 // reload() contract.
 export function reloadCurrentUser(user: User): Promise<void> {
   return reload(user);
+}
+
+// Checkpoint 7.8: re-proves the user's identity with their CURRENT
+// password immediately before a sensitive change - this is what lets
+// updatePassword below succeed without hitting Firebase's own
+// auth/requires-recent-login guard, and is the real security check for
+// "did the person asking for this change actually know the old
+// password" (never done client-side by comparing strings - Firebase
+// itself validates the credential).
+export function reauthenticateCurrentUser(
+  user: User,
+  currentPassword: string
+): Promise<UserCredential> {
+  const credential = EmailAuthProvider.credential(user.email ?? "", currentPassword);
+  return reauthenticateWithCredential(user, credential);
+}
+
+// Must be called AFTER a successful reauthenticateCurrentUser - never
+// exposed as a standalone "just change it" path, since Firebase itself
+// will reject a stale session with auth/requires-recent-login otherwise.
+export function changeUserPassword(user: User, newPassword: string): Promise<void> {
+  return updatePassword(user, newPassword);
 }

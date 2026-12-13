@@ -65,6 +65,32 @@ describe("getAuthErrorMessage - reset context", () => {
   });
 });
 
+describe("getAuthErrorMessage - changePassword context (Checkpoint 7.8)", () => {
+  it("gives wrong-password and invalid-credential the identical message", () => {
+    const a = getAuthErrorMessage(errorWithCode("auth/wrong-password"), "changePassword");
+    const b = getAuthErrorMessage(errorWithCode("auth/invalid-credential"), "changePassword");
+    expect(a).toBe(b);
+    expect(a).toBe("Current password is incorrect.");
+  });
+
+  it("maps weak-password for the NEW password", () => {
+    expect(getAuthErrorMessage(errorWithCode("auth/weak-password"), "changePassword")).toBe(
+      "New password should be at least 6 characters."
+    );
+  });
+
+  it("maps requires-recent-login to a re-login instruction, not a raw SDK message", () => {
+    const msg = getAuthErrorMessage(errorWithCode("auth/requires-recent-login"), "changePassword");
+    expect(msg).toContain("log out and log back in");
+  });
+
+  it("falls back safely for an unrecognized code", () => {
+    expect(getAuthErrorMessage(errorWithCode("auth/some-new-code"), "changePassword")).toBe(
+      "Something went wrong. Please try again."
+    );
+  });
+});
+
 describe("getAuthErrorMessage - malformed/non-Error input", () => {
   it("never throws on a non-object input", () => {
     expect(() => getAuthErrorMessage("plain string", "login")).not.toThrow();
@@ -84,6 +110,7 @@ describe("getAuthErrorMessage - malformed/non-Error input", () => {
       "register",
       "reset",
       "verification",
+      "changePassword",
     ];
     for (const context of contexts) {
       const msg = getAuthErrorMessage(errorWithCode("auth/some-brand-new-code"), context);

@@ -17,7 +17,7 @@
 // log in instead); that is an accepted, explicit trade-off, not an
 // oversight.
 
-export type AuthErrorContext = "login" | "register" | "reset" | "verification";
+export type AuthErrorContext = "login" | "register" | "reset" | "verification" | "changePassword";
 
 const GENERIC_FALLBACK = "Something went wrong. Please try again.";
 
@@ -82,6 +82,26 @@ export function getAuthErrorMessage(
         // success message for that case before this function is even
         // reached (see app/(auth)/forgot-password.tsx), so this branch
         // only handles genuine failures.
+        return GENERIC_FALLBACK;
+    }
+  }
+
+  if (context === "changePassword") {
+    switch (code) {
+      // reauthenticateCurrentUser rejects with one of these for a wrong
+      // current password, depending on SDK/server version - both must
+      // read as the same single, unambiguous message.
+      case "auth/wrong-password":
+      case "auth/invalid-credential":
+        return "Current password is incorrect.";
+      case "auth/weak-password":
+        return "New password should be at least 6 characters.";
+      // Reauthentication immediately before updatePassword is meant to
+      // prevent this, but a very stale/invalidated session can still
+      // surface it - the fix is a fresh login, not a retry here.
+      case "auth/requires-recent-login":
+        return "For your security, please log out and log back in, then try again.";
+      default:
         return GENERIC_FALLBACK;
     }
   }

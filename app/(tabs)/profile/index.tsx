@@ -78,6 +78,18 @@ export default function Profile() {
             Edit Profile
           </Button>
 
+          {/* Checkpoint 7.8: Settings is the new centralized hub (account
+              info, email verification, password, about, logout) - Log
+              Out below is kept exactly as it already was, unchanged. */}
+          <Button
+            mode="contained-tonal"
+            accessibilityLabel="Settings"
+            onPress={() => router.push("/(tabs)/profile/settings")}
+            style={{ marginBottom: 12 }}
+          >
+            Settings
+          </Button>
+
           <Button
             mode="outlined"
             accessibilityLabel="Log Out"
