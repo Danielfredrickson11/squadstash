@@ -3,7 +3,7 @@ import { ActivityIndicator, View } from "react-native";
 import { useAuth } from "../src/contexts/AuthContext";
 
 export default function Index() {
-  const { user, loading } = useAuth();
+  const { user, loading, needsOnboarding } = useAuth();
 
   if (loading) {
     return (
@@ -13,5 +13,16 @@ export default function Index() {
     );
   }
 
-  return user ? <Redirect href="/(tabs)/home" /> : <Redirect href="/(auth)/login" />;
+  if (!user) {
+    return <Redirect href="/(auth)/login" />;
+  }
+
+  // Milestone 7 Checkpoint 7.4: checked here too (not only in
+  // (tabs)/_layout.tsx) so a signed-in user who needs onboarding lands
+  // on it directly, rather than bouncing through /(tabs)/home first.
+  if (needsOnboarding) {
+    return <Redirect href="/onboarding" />;
+  }
+
+  return <Redirect href="/(tabs)/home" />;
 }

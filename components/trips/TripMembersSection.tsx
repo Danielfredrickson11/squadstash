@@ -28,6 +28,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Pressable, StyleSheet, View } from "react-native";
 import { Text, useTheme } from "react-native-paper";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
 
 import { AvatarCircle, initialsFromName } from "../buckets/AvatarCircle";
 import { InviteTripMemberDialog } from "./InviteTripMemberDialog";
@@ -82,6 +83,17 @@ export function TripMembersSection({
 }) {
   const theme = useTheme();
   const colors = useSemanticColors();
+  const router = useRouter();
+
+  // Checkpoint 7.7: navigates to a limited, read-only profile for that
+  // one member - never mutates anything, so this is safe regardless of
+  // isOwner/isArchived (unlike Invite/Remove above).
+  const onMemberPress = useCallback(
+    (memberUid: string) => {
+      router.push(`/(tabs)/trips/${tripId}/members/${memberUid}`);
+    },
+    [router, tripId]
+  );
 
   const [inviteDialogOpen, setInviteDialogOpen] = useState(false);
   const [invitedEmailNotice, setInvitedEmailNotice] = useState<string | null>(null);
@@ -204,20 +216,27 @@ export function TripMembersSection({
         <View style={styles.list}>
           {members.map((member) => (
             <View key={member.uid} style={styles.row}>
-              <AvatarCircle
-                index={0}
-                label={initialsFromName(member.nameLabel)}
-                photoURL={member.photoURL}
-                size={32}
-              />
-              <Text numberOfLines={1} style={[styles.name, { color: colors.textPrimary }]}>
-                {member.nameLabel}
-              </Text>
-              {member.isOwner ? (
-                <View style={[styles.ownerBadge, { backgroundColor: colors.bluePale }]}>
-                  <Text style={[styles.ownerBadgeText, { color: colors.blue }]}>Owner</Text>
-                </View>
-              ) : null}
+              <Pressable
+                onPress={() => onMemberPress(member.uid)}
+                accessibilityRole="button"
+                accessibilityLabel={`View ${member.nameLabel}'s profile`}
+                style={styles.memberTapTarget}
+              >
+                <AvatarCircle
+                  index={0}
+                  label={initialsFromName(member.nameLabel)}
+                  photoURL={member.photoURL}
+                  size={32}
+                />
+                <Text numberOfLines={1} style={[styles.name, { color: colors.textPrimary }]}>
+                  {member.nameLabel}
+                </Text>
+                {member.isOwner ? (
+                  <View style={[styles.ownerBadge, { backgroundColor: colors.bluePale }]}>
+                    <Text style={[styles.ownerBadgeText, { color: colors.blue }]}>Owner</Text>
+                  </View>
+                ) : null}
+              </Pressable>
               {/* Checkpoint 6.7C: owner-only, never on the owner's own
                   row - client hiding is convenience only, the trusted
                   removeTripMember callable remains the real,
@@ -307,6 +326,7 @@ const styles = StyleSheet.create({
   loadingText: { fontSize: 13, fontWeight: "600" },
   list: { gap: spacing.sm },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  memberTapTarget: { flex: 1, flexDirection: "row", alignItems: "center", gap: spacing.sm },
   name: { flex: 1, fontSize: 14, fontWeight: "600" },
   ownerBadge: {
     paddingHorizontal: spacing.sm,

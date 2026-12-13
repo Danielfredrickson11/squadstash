@@ -4,6 +4,7 @@
 import {
   collection,
   doc,
+  getDoc,
   onSnapshot,
   query,
   runTransaction,
@@ -17,6 +18,7 @@ import type {
   PublicProfile,
   UpsertPublicProfileInput,
   UpsertUserProfileInput,
+  UserProfile,
 } from "../../types/domain";
 
 export async function upsertUserProfile(
@@ -34,9 +36,66 @@ export async function upsertUserProfile(
 
   if (includeCreatedAt) {
     payload.createdAt = serverTimestamp();
+    // Milestone 7 Checkpoint 7.4: only a brand-new account (registration,
+    // the only caller that ever sets includeCreatedAt) gets this field
+    // at all - see src/domain/onboarding.ts for why its ABSENCE on every
+    // pre-existing account is exactly what keeps them from being forced
+    // through onboarding retroactively.
+    payload.onboardingCompletedAt = null;
   }
 
   await setDoc(doc(db, "users", uid), payload, { merge: true });
+}
+
+// Milestone 7 Checkpoint 7.4/7.6: live subscription on the private
+// profile doc - the single source AuthContext hydrates both
+// `profile` (Edit Profile prefill, "refresh everywhere" on save - a
+// Firestore write's local cache update reaches every subscriber
+// instantly, before the server even acks) and onboarding-eligibility
+// from. onError is REQUIRED, not optional with a console.error
+// fallback like some older subscriptions here - a profile load failure
+// must be visibly recoverable (Batch A's deferred profile-
+// initialization failure recovery), never silently swallowed.
+export function subscribeToOwnUserProfile(
+  uid: string,
+  onChange: (profile: UserProfile | null) => void,
+  onError: (error: unknown) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, "users", uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onChange(null);
+        return;
+      }
+      onChange(snap.data() as UserProfile);
+    },
+    onError
+  );
+}
+
+export async function markOnboardingComplete(uid: string): Promise<void> {
+  await setDoc(
+    doc(db, "users", uid),
+    { onboardingCompletedAt: serverTimestamp() },
+    { merge: true }
+  );
+}
+
+// One-off read for a Trip member's public profile (Checkpoint 7.7) -
+// deliberately not a live subscription: this screen shows a single
+// member's name/avatar/role, which doesn't need to track every future
+// edit in real time the way the Trip Members list's own chunked
+// subscription does.
+export async function fetchPublicProfile(uid: string): Promise<PublicProfile | null> {
+  const snap = await getDoc(doc(db, "publicUsers", uid));
+  if (!snap.exists()) return null;
+  const d = snap.data() as DocumentData;
+  return {
+    uid,
+    displayName: String(d.displayName ?? ""),
+    photoURL: String(d.photoURL ?? ""),
+  };
 }
 
 export async function upsertPublicProfile(

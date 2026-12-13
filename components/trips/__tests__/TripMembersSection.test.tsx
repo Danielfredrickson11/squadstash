@@ -507,3 +507,57 @@ describe("TripMembersSection - Remove Member entry point (Checkpoint 6.7C)", () 
     expect(onRemoved).toHaveBeenCalledWith("member-2");
   });
 });
+
+describe("TripMembersSection - tap a member to view their profile (Checkpoint 7.7)", () => {
+  it("tapping a member row navigates to their limited profile", () => {
+    mockedSubscribe.mockImplementation((_uids, onChange) => {
+      onChange([
+        { uid: "owner-1", displayName: "Dana Owner", photoURL: "" },
+        { uid: "member-2", displayName: "Sam Member", photoURL: "" },
+      ]);
+      return () => {};
+    });
+    const tree = renderSection({ ownerId: "owner-1", memberIds: ["owner-1", "member-2"] });
+
+    act(() => {
+      (findByLabel(tree, "View Sam Member's profile").props.onPress as () => void)();
+    });
+
+    expect(mockPush).toHaveBeenCalledWith("/(tabs)/trips/trip-1/members/member-2");
+  });
+
+  it("tapping the owner's own row navigates the same way", () => {
+    mockedSubscribe.mockImplementation((_uids, onChange) => {
+      onChange([{ uid: "owner-1", displayName: "Dana Owner", photoURL: "" }]);
+      return () => {};
+    });
+    const tree = renderSection({ ownerId: "owner-1", memberIds: [] });
+
+    act(() => {
+      (findByLabel(tree, "View Dana Owner's profile").props.onPress as () => void)();
+    });
+
+    expect(mockPush).toHaveBeenCalledWith("/(tabs)/trips/trip-1/members/owner-1");
+  });
+
+  it("tapping Remove never also triggers navigation to the member's profile", () => {
+    mockedSubscribe.mockImplementation((_uids, onChange) => {
+      onChange([
+        { uid: "owner-1", displayName: "Dana Owner", photoURL: "" },
+        { uid: "member-2", displayName: "Sam Member", photoURL: "" },
+      ]);
+      return () => {};
+    });
+    const tree = renderSection({
+      ownerId: "owner-1",
+      memberIds: ["owner-1", "member-2"],
+      isOwner: true,
+    });
+
+    act(() => {
+      (findByLabel(tree, "Remove Sam Member from trip").props.onPress as () => void)();
+    });
+
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+});

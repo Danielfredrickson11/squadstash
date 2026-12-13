@@ -13,6 +13,12 @@ export type UserProfile = {
   photoURL: string | null;
   createdAt?: PersistedTimestamp;
   updatedAt: PersistedTimestamp;
+  // Milestone 7 Checkpoint 7.4: absent on any account created before
+  // this field existed (treat as "not applicable, already onboarded" -
+  // see src/domain/onboarding.ts for why that distinction from `null`
+  // matters), null once set at registration until onboarding is
+  // completed or skipped (both terminal), a Timestamp once it is.
+  onboardingCompletedAt?: PersistedTimestamp | null;
 };
 
 export type UpsertUserProfileInput = {

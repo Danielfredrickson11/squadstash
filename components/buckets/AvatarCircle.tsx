@@ -6,6 +6,7 @@
 import React from "react";
 import { Image, Text as RNText, View } from "react-native";
 import { useTheme } from "react-native-paper";
+import { isHttpAvatarUrl, parsePresetAvatarId, presetAvatarColor } from "../../src/domain/avatar";
 
 export function initialsFromName(name?: string) {
   const s = (name ?? "").trim();
@@ -27,6 +28,19 @@ export function AvatarCircle(props: {
   const { index, label, photoURL, size = 26 } = props;
   const theme = useTheme();
 
+  // Milestone 7 Checkpoint 7.5: a preset avatar (e.g. "preset:3") is
+  // never a real photo URL - detecting it here, in the one shared
+  // avatar-rendering component, means every existing caller (Buckets,
+  // Trip Members) renders a chosen preset correctly for free, with zero
+  // risk to any existing real-URL or no-photo rendering (both those
+  // branches are unchanged below).
+  const showImage = isHttpAvatarUrl(photoURL);
+  const presetId = !showImage ? parsePresetAvatarId(photoURL) : null;
+  const backgroundColor = presetId
+    ? presetAvatarColor(presetId)
+    : theme.colors.surfaceVariant;
+  const textColor = presetId ? "#FFFFFF" : theme.colors.onSurfaceVariant;
+
   return (
     <View
       style={{
@@ -38,21 +52,17 @@ export function AvatarCircle(props: {
         borderColor: theme.colors.surface,
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: theme.colors.surfaceVariant,
+        backgroundColor,
         overflow: "hidden",
       }}
     >
-      {photoURL ? (
+      {showImage ? (
         <Image
           source={{ uri: photoURL }}
           style={{ width: size - 2, height: size - 2, borderRadius: 999 }}
         />
       ) : (
-        <RNText
-          style={{ fontSize: 11, fontWeight: "800", color: theme.colors.onSurfaceVariant }}
-        >
-          {label}
-        </RNText>
+        <RNText style={{ fontSize: 11, fontWeight: "800", color: textColor }}>{label}</RNText>
       )}
     </View>
   );

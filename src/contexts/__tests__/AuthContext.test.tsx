@@ -6,6 +6,8 @@ import { getCurrentUser, reloadCurrentUser, subscribeToAuthState } from "../../s
 import {
   ensurePrivateProfileExists,
   ensurePublicProfileHasDisplayName,
+  markOnboardingComplete,
+  subscribeToOwnUserProfile,
 } from "../../services/firebase/users";
 
 jest.mock("../../services/firebase/auth", () => ({
@@ -18,6 +20,8 @@ jest.mock("../../services/firebase/auth", () => ({
 jest.mock("../../services/firebase/users", () => ({
   ensurePublicProfileHasDisplayName: jest.fn(),
   ensurePrivateProfileExists: jest.fn(),
+  subscribeToOwnUserProfile: jest.fn(),
+  markOnboardingComplete: jest.fn(),
 }));
 
 const mockedSubscribe = subscribeToAuthState as jest.MockedFunction<typeof subscribeToAuthState>;
@@ -27,6 +31,12 @@ const mockedEnsureDisplayName = ensurePublicProfileHasDisplayName as jest.Mocked
 >;
 const mockedEnsurePrivateProfile = ensurePrivateProfileExists as jest.MockedFunction<
   typeof ensurePrivateProfileExists
+>;
+const mockedSubscribeProfile = subscribeToOwnUserProfile as jest.MockedFunction<
+  typeof subscribeToOwnUserProfile
+>;
+const mockedMarkOnboardingComplete = markOnboardingComplete as jest.MockedFunction<
+  typeof markOnboardingComplete
 >;
 const mockedGetCurrentUser = getCurrentUser as jest.MockedFunction<typeof getCurrentUser>;
 
@@ -50,6 +60,11 @@ let captured: {
   loading: boolean;
   emailVerified: boolean;
   refreshEmailVerification: () => Promise<boolean>;
+  profile: unknown;
+  profileStatus: string;
+  needsOnboarding: boolean;
+  completeOnboarding: () => Promise<void>;
+  retryProfile: () => void;
 } | null = null;
 
 function Capture() {
@@ -66,6 +81,13 @@ beforeEach(() => {
   mockedEnsurePrivateProfile.mockReset();
   mockedEnsurePrivateProfile.mockResolvedValue(undefined);
   mockedGetCurrentUser.mockReset();
+  mockedSubscribeProfile.mockReset();
+  // Default: a listener that never fires (profileStatus stays
+  // "loading") - individual tests that need "ready"/"error" drive the
+  // onChange/onError callback explicitly.
+  mockedSubscribeProfile.mockImplementation(() => () => {});
+  mockedMarkOnboardingComplete.mockReset();
+  mockedMarkOnboardingComplete.mockResolvedValue(undefined);
 });
 
 describe("AuthContext - emailVerified / refreshEmailVerification", () => {
@@ -429,5 +451,186 @@ describe("AuthContext - emailVerified / refreshEmailVerification", () => {
     });
 
     expect(captured?.emailVerified).toBe(false);
+  });
+});
+
+describe("AuthContext - profile subscription and onboarding (Milestone 7 Batch B)", () => {
+  it("subscribes to the live profile doc on login and tears it down on logout", async () => {
+    const unsubProfile = jest.fn();
+    mockedSubscribeProfile.mockImplementation(() => unsubProfile);
+    const user = makeFakeUser(false);
+    let onAuthChange!: (u: unknown) => void;
+    mockedSubscribe.mockImplementation((cb) => {
+      onAuthChange = cb as (u: unknown) => void;
+      onAuthChange(user);
+      return () => {};
+    });
+
+    await act(async () => {
+      create(
+        <AuthProvider>
+          <Capture />
+        </AuthProvider>
+      );
+    });
+
+    expect(mockedSubscribeProfile).toHaveBeenCalledWith("u1", expect.any(Function), expect.any(Function));
+    expect(unsubProfile).not.toHaveBeenCalled();
+
+    await act(async () => {
+      onAuthChange(null);
+    });
+
+    expect(unsubProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it("account switch tears down the previous account's profile listener before subscribing to the new one (no state leak)", async () => {
+    const unsubA = jest.fn();
+    const unsubB = jest.fn();
+    let callCount = 0;
+    mockedSubscribeProfile.mockImplementation(() => {
+      callCount += 1;
+      return callCount === 1 ? unsubA : unsubB;
+    });
+    const userA = makeFakeUser(false, { uid: "userA" });
+    const userB = makeFakeUser(false, { uid: "userB" });
+    let onAuthChange!: (u: unknown) => void;
+    mockedSubscribe.mockImplementation((cb) => {
+      onAuthChange = cb as (u: unknown) => void;
+      onAuthChange(userA);
+      return () => {};
+    });
+
+    await act(async () => {
+      create(
+        <AuthProvider>
+          <Capture />
+        </AuthProvider>
+      );
+    });
+
+    expect(unsubA).not.toHaveBeenCalled();
+
+    await act(async () => {
+      onAuthChange(userB);
+    });
+
+    // The OLD account's listener must be gone before/at the moment the
+    // new one is established - otherwise userA's profile could still be
+    // delivered and briefly rendered under userB's session.
+    expect(unsubA).toHaveBeenCalledTimes(1);
+    expect(mockedSubscribeProfile).toHaveBeenLastCalledWith(
+      "userB",
+      expect.any(Function),
+      expect.any(Function)
+    );
+  });
+
+  it("needsOnboarding is true only once the profile is ready AND onboardingCompletedAt is exactly null", async () => {
+    let deliverProfile!: (p: unknown) => void;
+    mockedSubscribeProfile.mockImplementation((_uid, onChange) => {
+      deliverProfile = onChange as (p: unknown) => void;
+      return () => {};
+    });
+    const user = makeFakeUser(false);
+    mockedSubscribe.mockImplementation((onChange) => {
+      onChange(user);
+      return () => {};
+    });
+
+    await act(async () => {
+      create(
+        <AuthProvider>
+          <Capture />
+        </AuthProvider>
+      );
+    });
+
+    // Still loading - never "needs onboarding" before we actually know.
+    expect(captured?.needsOnboarding).toBe(false);
+
+    // A pre-existing account: the field is simply absent.
+    await act(async () => {
+      deliverProfile({ uid: "u1", displayName: "Ada", email: "a@example.com" });
+    });
+    expect(captured?.needsOnboarding).toBe(false);
+
+    // A new account: explicitly null, not yet completed/skipped.
+    await act(async () => {
+      deliverProfile({ uid: "u1", displayName: "Ada", email: "a@example.com", onboardingCompletedAt: null });
+    });
+    expect(captured?.needsOnboarding).toBe(true);
+
+    // Completed.
+    await act(async () => {
+      deliverProfile({
+        uid: "u1",
+        displayName: "Ada",
+        email: "a@example.com",
+        onboardingCompletedAt: {},
+      });
+    });
+    expect(captured?.needsOnboarding).toBe(false);
+  });
+
+  it("completeOnboarding persists via markOnboardingComplete and optimistically clears needsOnboarding without waiting for the listener (prevents a redirect-loop flash)", async () => {
+    let deliverProfile!: (p: unknown) => void;
+    mockedSubscribeProfile.mockImplementation((_uid, onChange) => {
+      deliverProfile = onChange as (p: unknown) => void;
+      return () => {};
+    });
+    const user = makeFakeUser(false);
+    mockedSubscribe.mockImplementation((onChange) => {
+      onChange(user);
+      return () => {};
+    });
+
+    await act(async () => {
+      create(
+        <AuthProvider>
+          <Capture />
+        </AuthProvider>
+      );
+    });
+
+    await act(async () => {
+      deliverProfile({ uid: "u1", displayName: "Ada", email: "a@example.com", onboardingCompletedAt: null });
+    });
+    expect(captured?.needsOnboarding).toBe(true);
+
+    await act(async () => {
+      await captured?.completeOnboarding();
+    });
+
+    expect(mockedMarkOnboardingComplete).toHaveBeenCalledWith("u1");
+    // No new snapshot has been delivered yet - this is the OPTIMISTIC
+    // local update alone doing its job.
+    expect(captured?.needsOnboarding).toBe(false);
+  });
+
+  it("retryProfile re-establishes the listener for the current user", async () => {
+    mockedSubscribeProfile.mockImplementation(() => () => {});
+    const user = makeFakeUser(false);
+    mockedSubscribe.mockImplementation((onChange) => {
+      onChange(user);
+      return () => {};
+    });
+
+    await act(async () => {
+      create(
+        <AuthProvider>
+          <Capture />
+        </AuthProvider>
+      );
+    });
+
+    const callsBefore = mockedSubscribeProfile.mock.calls.length;
+
+    act(() => {
+      captured?.retryProfile();
+    });
+
+    expect(mockedSubscribeProfile.mock.calls.length).toBe(callsBefore + 1);
+    expect(mockedSubscribeProfile).toHaveBeenLastCalledWith("u1", expect.any(Function), expect.any(Function));
   });
 });

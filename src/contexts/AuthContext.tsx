@@ -19,7 +19,13 @@ import type { User } from "../services/firebase/auth";
 import {
   ensurePrivateProfileExists,
   ensurePublicProfileHasDisplayName,
+  markOnboardingComplete,
+  subscribeToOwnUserProfile,
 } from "../services/firebase/users";
+import { needsOnboarding as needsOnboardingPure } from "../domain/onboarding";
+import type { PersistedTimestamp, UserProfile } from "../types/domain";
+
+type ProfileStatus = "idle" | "loading" | "ready" | "error";
 
 type AuthContextType = {
   user: User | null;
@@ -33,6 +39,26 @@ type AuthContextType = {
   // a caller doesn't have to wait for a second render to react to it.
   emailVerified: boolean;
   refreshEmailVerification: () => Promise<boolean>;
+  // Milestone 7 Batch B: the live private profile doc (users/{uid}) -
+  // the single source every screen reads displayName/photoURL/
+  // onboarding status from, so a Firestore write's local-cache update
+  // reaches every screen immediately, without any manual "refresh"
+  // plumbing. profileStatus lets a caller distinguish "still loading"
+  // from "confirmed there is no usable profile right now" (Batch A's
+  // deferred profile-initialization failure recovery) - profile-
+  // dependent screens should treat "error" as a real, visible, retryable
+  // state, never silently proceed as if profile were simply empty.
+  profile: UserProfile | null;
+  profileStatus: ProfileStatus;
+  // Re-establishes the profile listener for the CURRENT user (a no-op
+  // when signed out). onSnapshot already retries transient network
+  // errors on its own without ever reaching profileStatus "error" - this
+  // exists for the rarer permanent failure (e.g. a transient
+  // permission-denied), where the existing listener is done for good
+  // and only a fresh subscription can recover.
+  retryProfile: () => void;
+  needsOnboarding: boolean;
+  completeOnboarding: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -88,6 +114,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [emailVerified, setEmailVerified] = useState(false);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [profileStatus, setProfileStatus] = useState<ProfileStatus>("idle");
 
   // Milestone 7 Batch A completion: a plain uid comparison can't tell
   // "still the same session" apart from "logged out and back into the
@@ -98,9 +126,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // call's generation to still be current, not just its uid.
   const sessionGenerationRef = useRef(0);
 
+  // Milestone 7 Batch B: the live profile-doc listener's own unsubscribe,
+  // torn down and re-established on EVERY auth transition (not just
+  // logout) - without this, switching accounts could briefly render the
+  // PREVIOUS account's profile (wrong displayName/onboarding status)
+  // until the new listener's first snapshot arrives, an "account-
+  // switching state leak" the onboarding checkpoint explicitly calls out.
+  const profileUnsubRef = useRef<(() => void) | null>(null);
+
+  const subscribeProfile = useCallback((uid: string) => {
+    profileUnsubRef.current?.();
+    setProfileStatus("loading");
+    profileUnsubRef.current = subscribeToOwnUserProfile(
+      uid,
+      (p) => {
+        setProfile(p);
+        setProfileStatus("ready");
+      },
+      (e) => {
+        console.warn("Failed to load user profile:", e);
+        setProfileStatus("error");
+      }
+    );
+  }, []);
+
+  const retryProfile = useCallback(() => {
+    if (user) subscribeProfile(user.uid);
+  }, [user, subscribeProfile]);
+
   useEffect(() => {
     const unsub = subscribeToAuthState(async (u) => {
       sessionGenerationRef.current += 1;
+
+      profileUnsubRef.current?.();
+      profileUnsubRef.current = null;
+
       try {
         // ✅ IMPORTANT: ensure token is ready before we mark loading=false
         if (u) {
@@ -109,6 +169,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         setUser(u);
         setEmailVerified(u?.emailVerified ?? false);
+
+        if (u) {
+          subscribeProfile(u.uid);
+        } else {
+          setProfile(null);
+          setProfileStatus("idle");
+        }
 
         // Milestone 7 Batch A completion: a restored/resumed session
         // (app relaunch while already logged in) must not expose
@@ -133,12 +200,49 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     });
 
-    return unsub;
-  }, []);
+    return () => {
+      unsub();
+      profileUnsubRef.current?.();
+      profileUnsubRef.current = null;
+    };
+    // subscribeProfile is a stable useCallback (deps: []) - this effect
+    // itself must still only ever run once, exactly like before.
+  }, [subscribeProfile]);
 
   const logout = async () => {
     await signOutUser();
   };
+
+  const completeOnboarding = useCallback(async (): Promise<void> => {
+    if (!user) return;
+    await markOnboardingComplete(user.uid);
+    // Optimistic local update - this never leaves the client and is
+    // never re-read as a real timestamp, so an opaque, non-null
+    // placeholder is enough: needsOnboarding only ever checks
+    // "=== null" (see src/domain/onboarding.ts). Deliberately NOT a
+    // real firebase/firestore Timestamp.now() - this file must stay
+    // free of any runtime (non-type-only) import of "firebase/firestore"
+    // itself, since Jest's default preset here does not transform that
+    // package's real ESM build (every other module in this project that
+    // needs the type, never the value, uses `import type` for exactly
+    // this reason).
+    const optimisticTimestamp = {} as PersistedTimestamp;
+    setProfile((prev) =>
+      prev
+        ? { ...prev, onboardingCompletedAt: optimisticTimestamp }
+        : {
+            uid: user.uid,
+            displayName: fallbackDisplayName(user),
+            email: (user.email ?? "").toLowerCase(),
+            photoURL: user.photoURL ?? null,
+            updatedAt: optimisticTimestamp,
+            onboardingCompletedAt: optimisticTimestamp,
+          }
+    );
+  }, [user]);
+
+  const needsOnboarding =
+    profileStatus === "ready" && needsOnboardingPure(profile?.onboardingCompletedAt);
 
   const refreshEmailVerification = useCallback(async (): Promise<boolean> => {
     if (!user) return false;
@@ -164,8 +268,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [user]);
 
   const value = useMemo(
-    () => ({ user, loading, logout, emailVerified, refreshEmailVerification }),
-    [user, loading, emailVerified, refreshEmailVerification]
+    () => ({
+      user,
+      loading,
+      logout,
+      emailVerified,
+      refreshEmailVerification,
+      profile,
+      profileStatus,
+      retryProfile,
+      needsOnboarding,
+      completeOnboarding,
+    }),
+    [
+      user,
+      loading,
+      emailVerified,
+      refreshEmailVerification,
+      profile,
+      profileStatus,
+      retryProfile,
+      needsOnboarding,
+      completeOnboarding,
+    ]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

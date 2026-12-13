@@ -16,7 +16,7 @@ function TabBarIcon(props: {
 }
 
 export default function TabLayout() {
-  const { user, loading } = useAuth();
+  const { user, loading, needsOnboarding } = useAuth();
   const theme = useTheme();
   const router = useRouter();
   // usePathname() already strips route groups like "(tabs)" (Expo
@@ -48,6 +48,14 @@ export default function TabLayout() {
 
   if (!user) {
     return <Redirect href="/(auth)/login" />;
+  }
+
+  // Milestone 7 Checkpoint 7.4: a new account (or one that explicitly
+  // skipped last time without it persisting - it shouldn't reach this
+  // point, but this guard is cheap insurance) must see onboarding before
+  // any profile-dependent tab, regardless of how /(tabs) was reached.
+  if (needsOnboarding) {
+    return <Redirect href="/onboarding" />;
   }
 
   return (

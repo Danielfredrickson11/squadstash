@@ -12,12 +12,18 @@ import {
   chunkUids,
   ensurePrivateProfileExists,
   ensurePublicProfileHasDisplayName,
+  fetchPublicProfile,
+  markOnboardingComplete,
+  subscribeToOwnUserProfile,
   subscribeToPublicUsersByIdsChunked,
+  upsertUserProfile,
 } from "../users";
 import {
   collection as mockCollection,
+  getDoc as mockGetDoc,
   onSnapshot as mockOnSnapshot,
   runTransaction as mockRunTransaction,
+  setDoc as mockSetDoc,
   where as mockWhere,
 } from "firebase/firestore";
 import type { PublicProfile } from "../../../types/domain";
@@ -25,6 +31,7 @@ import type { PublicProfile } from "../../../types/domain";
 jest.mock("firebase/firestore", () => ({
   collection: jest.fn((..._args: unknown[]) => ({__type: "collection"})),
   doc: jest.fn((..._args: unknown[]) => ({__type: "docRef"})),
+  getDoc: jest.fn(),
   onSnapshot: jest.fn(),
   query: jest.fn((...args: unknown[]) => ({__type: "query", args})),
   runTransaction: jest.fn(),
@@ -40,6 +47,8 @@ jest.mock("../../../../firebase", () => ({
 const mockCollectionFn = mockCollection as unknown as jest.Mock;
 const mockOnSnapshotFn = mockOnSnapshot as unknown as jest.Mock;
 const mockWhereFn = mockWhere as unknown as jest.Mock;
+const mockGetDocFn = mockGetDoc as unknown as jest.Mock;
+const mockSetDocFn = mockSetDoc as unknown as jest.Mock;
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -379,5 +388,122 @@ describe("ensurePrivateProfileExists", () => {
 
     expect(tx.get).toHaveBeenCalledTimes(1);
     expect(mockRunTransactionFn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("upsertUserProfile - onboarding field (Milestone 7 Checkpoint 7.4)", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("explicitly writes onboardingCompletedAt: null ONLY when includeCreatedAt is true (registration)", async () => {
+    await upsertUserProfile({
+      uid: "u1",
+      displayName: "Ada",
+      email: "ada@example.com",
+      photoURL: null,
+      includeCreatedAt: true,
+    });
+
+    const [, payload] = mockSetDocFn.mock.calls[0];
+    expect(payload.onboardingCompletedAt).toBeNull();
+    expect(payload.createdAt).toEqual({ __type: "serverTimestamp" });
+  });
+
+  it("never touches onboardingCompletedAt on a self-heal/edit write (includeCreatedAt false/absent)", async () => {
+    await upsertUserProfile({
+      uid: "u1",
+      displayName: "Ada",
+      email: "ada@example.com",
+      photoURL: null,
+    });
+
+    const [, payload] = mockSetDocFn.mock.calls[0];
+    expect("onboardingCompletedAt" in payload).toBe(false);
+    expect("createdAt" in payload).toBe(false);
+  });
+});
+
+describe("markOnboardingComplete", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("merge-writes a server timestamp onto onboardingCompletedAt only", async () => {
+    await markOnboardingComplete("u1");
+    expect(mockSetDocFn).toHaveBeenCalledWith(
+      expect.anything(),
+      { onboardingCompletedAt: { __type: "serverTimestamp" } },
+      { merge: true }
+    );
+  });
+});
+
+describe("subscribeToOwnUserProfile", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("maps an existing document's data through to onChange", () => {
+    const onChange = jest.fn();
+    const onError = jest.fn();
+    mockOnSnapshotFn.mockImplementation((_ref, onNext) => {
+      onNext({ exists: () => true, data: () => ({ uid: "u1", displayName: "Ada" }) });
+      return () => {};
+    });
+
+    subscribeToOwnUserProfile("u1", onChange, onError);
+
+    expect(onChange).toHaveBeenCalledWith({ uid: "u1", displayName: "Ada" });
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("calls onChange with null when the document doesn't exist", () => {
+    const onChange = jest.fn();
+    mockOnSnapshotFn.mockImplementation((_ref, onNext) => {
+      onNext({ exists: () => false, data: () => undefined });
+      return () => {};
+    });
+
+    subscribeToOwnUserProfile("u1", onChange, jest.fn());
+
+    expect(onChange).toHaveBeenCalledWith(null);
+  });
+
+  it("forwards a listener error to onError, never to onChange", () => {
+    const onChange = jest.fn();
+    const onError = jest.fn();
+    const boom = new Error("permission-denied");
+    mockOnSnapshotFn.mockImplementation((_ref, _onNext, onErr) => {
+      onErr(boom);
+      return () => {};
+    });
+
+    subscribeToOwnUserProfile("u1", onChange, onError);
+
+    expect(onError).toHaveBeenCalledWith(boom);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("fetchPublicProfile (Checkpoint 7.7)", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("returns a mapped profile, defaulting missing fields safely", async () => {
+    mockGetDocFn.mockResolvedValue({
+      exists: () => true,
+      data: () => ({ displayName: "Ada" }),
+    });
+
+    const result = await fetchPublicProfile("u1");
+    expect(result).toEqual({ uid: "u1", displayName: "Ada", photoURL: "" });
+  });
+
+  it("returns null when the document doesn't exist - never throws", async () => {
+    mockGetDocFn.mockResolvedValue({ exists: () => false });
+    const result = await fetchPublicProfile("ghost");
+    expect(result).toBeNull();
   });
 });
